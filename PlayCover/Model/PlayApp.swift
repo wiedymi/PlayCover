@@ -23,6 +23,7 @@ class PlayApp: BaseApp {
     var displaySleepAssertionID: IOPMAssertionID?
     public var isStarting = false
     var sessionDisableKeychain: Bool = false
+    private var launchedProcess: Process?
 
     // MARK: - Init
     override init(appUrl: URL) {
@@ -152,8 +153,6 @@ extension PlayApp {
     }
 
     func runAppExec() {
-        let config = NSWorkspace.OpenConfiguration()
-
         // Prevent propagating debugging-related variables to child process
         for (key, _) in ProcessInfo.processInfo.environment where key.hasPrefix("DYLD_") {
             unsetenv(key)
@@ -162,12 +161,48 @@ extension PlayApp {
             unsetenv(key)
         }
 
+        var env = ProcessInfo.processInfo.environment
+        for (key, value) in info.lsEnvironment {
+            env[key] = value
+        }
+
+        let task = Process()
+        task.executableURL = executable.resolvingSymlinksInPath()
+        task.arguments = ["-ApplePersistenceIgnoreState", "YES"]
+        task.environment = env
+
+        do {
+            try task.run()
+            launchedProcess = task
+
+            Task(priority: .background) {
+                while task.isRunning {
+                    if let runningApp = NSRunningApplication.runningApplications(withBundleIdentifier: self.info.bundleIdentifier)
+                        .first {
+                        if runningApp.isActive {
+                            self.disableTimeOut()
+                        } else {
+                            self.enableTimeOut()
+                        }
+                    }
+                    sleep(1)
+                }
+                sleep(1)
+                self.lockKeyCover()
+            }
+        } catch {
+            Log.shared.error("Direct launch failed, falling back to NSWorkspace: \(error)")
+            launchViaWorkspace()
+        }
+    }
+
+    private func launchViaWorkspace() {
+        let config = NSWorkspace.OpenConfiguration()
         NSWorkspace.shared.openApplication(
-            at: aliasURL,
+            at: url,
             configuration: config,
             completionHandler: { runningApp, error in
                 guard error == nil else { return }
-                // Run a thread loop in the background to handle background tasks
                 Task(priority: .background) {
                     if let runningApp = runningApp {
                         while !(runningApp.isTerminated) {
@@ -180,7 +215,6 @@ extension PlayApp {
                         }
                         sleep(1)
                     }
-                    // Things that are run after the app is closed
                     self.lockKeyCover()
                 }
             }

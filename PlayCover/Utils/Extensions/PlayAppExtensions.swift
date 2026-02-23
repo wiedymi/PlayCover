@@ -53,13 +53,21 @@ extension PlayApp {
 
     func createAlias() {
         do {
-            try FileManager.default.createDirectory(atPath: aliasURL.path,
-                                                    withIntermediateDirectories: true,
-                                                    attributes: nil)
-            url.enumerateContents(options: [.skipsSubdirectoryDescendants]) { ctxUrl, _ in
-                try FileManager.default.createSymbolicLink(
-                    at: self.aliasURL.appendingPathComponent(ctxUrl.lastPathComponent),
-                    withDestinationURL: ctxUrl)
+            let aliasParent = aliasURL.deletingLastPathComponent()
+            try FileManager.default.createDirectory(
+                at: aliasParent,
+                withIntermediateDirectories: true
+            )
+            if FileManager.default.fileExists(atPath: aliasURL.path) {
+                try FileManager.default.removeItem(at: aliasURL)
+            }
+
+            // Build a launchable copy-on-write clone so Finder/LaunchServices see a valid signed bundle.
+            do {
+                try Shell.run(print: false, "/bin/cp", "-cR", url.path, aliasURL.path)
+            } catch {
+                // Fallback for filesystems that do not support clonefile.
+                try FileManager.default.copyItem(at: url, to: aliasURL)
             }
         } catch {
             Log.shared.log(error.localizedDescription)
